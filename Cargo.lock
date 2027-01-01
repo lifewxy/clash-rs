@@ -1456,6 +1456,7 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "watfaq-dns",
+ "watfaq-netstack",
  "webpki-roots 1.0.12",
  "wind-base",
  "wind-core",
