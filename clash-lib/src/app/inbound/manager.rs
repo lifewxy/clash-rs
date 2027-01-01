@@ -12,7 +12,7 @@ use crate::{
             file_vehicle, http_vehicle, inbound_provider::InboundSetProvider,
         },
     },
-    common::auth::ThreadSafeAuthenticator,
+    common::{auth::ThreadSafeAuthenticator, utils::LockResultExt},
     config::internal::{
         config::BindAddress,
         listener::{
@@ -178,14 +178,14 @@ impl InboundManager {
                         }
                     };
                     let header = std::mem::take(&mut http.header);
-                    let v = http_vehicle::Vehicle::new(
+let v = match http_vehicle::Vehicle::new(
                         uri,
                         http.cache_path().as_str(),
                         Some(cwd.as_str()),
                         header,
                         dns_resolver.clone(),
                         None,
-                    );
+) { Ok(v)=>v, Err(e)=>{error!(provider = %name, "invalid inbound provider: {e}"); continue;} };
                     (Arc::new(v), Duration::from_secs(http.interval.unwrap_or(86400)))
                 }
                 InboundProviderDef::File(InboundFileProvider { path, interval, .. }) => {
@@ -240,7 +240,7 @@ impl InboundManager {
                 return Vec::new();
             }
             let stopped = {
-                let mut stopping = self.stopping.lock().unwrap();
+                let mut stopping = self.stopping.lock().ignore_poison();
                 stopping.retain(|(_, task)| task.is_running());
                 stopping.is_empty()
             };
@@ -271,7 +271,7 @@ impl InboundManager {
                 tasks.extend(entry.task.take().map(|task| (opts.clone(), task)));
             }
         }
-        tasks.append(&mut self.stopping.lock().unwrap());
+        tasks.append(&mut self.stopping.lock().ignore_poison());
         // Side by side: some wait for their connections to end.
         futures::future::join_all(tasks.into_iter().map(async |(opts, task)| {
             info!("shutting down inbound {}", opts.common_opts().name);
@@ -318,7 +318,7 @@ impl InboundManager {
         out.extend(
             self.stopping
                 .lock()
-                .unwrap()
+                .ignore_poison()
                 .iter()
                 .filter(|(_, task)| task.is_running())
                 .map(|(o, _)| o.clone()),
@@ -389,7 +389,7 @@ impl InboundManager {
     /// stopped, and `start` starts them again.
     async fn update_static(&self, mut f: impl FnMut(&mut InboundOpts) -> bool) {
         let mut guard = self.static_listeners.write().await;
-        let mut stopping = self.stopping.lock().unwrap();
+        let mut stopping = self.stopping.lock().ignore_poison();
         for (mut opts, mut entry) in std::mem::take(&mut *guard) {
             let before = opts.clone();
             if f(&mut opts)

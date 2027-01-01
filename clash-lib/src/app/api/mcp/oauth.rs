@@ -18,7 +18,9 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tracing::warn;
 
-use crate::app::api::middlewares::auth::constant_time_eq;
+use crate::{
+    app::api::middlewares::auth::constant_time_eq, common::utils::LockResultExt,
+};
 
 use super::{
     McpShared,
@@ -114,21 +116,27 @@ const BAD_SECRET_WINDOW: Duration = Duration::from_secs(60);
 
 impl Pending {
     fn secret_locked(&self) -> bool {
-        let mut bad = self.bad_secrets.lock().unwrap();
+        let mut bad = self.bad_secrets.lock().ignore_poison();
         bad.retain(|t| t.elapsed() < BAD_SECRET_WINDOW);
         bad.len() >= MAX_BAD_SECRETS
     }
 
     fn record_bad_secret(&self) {
-        self.bad_secrets.lock().unwrap().push(Instant::now());
+        self.bad_secrets.lock().ignore_poison().push(Instant::now());
     }
 }
 
 impl Pending {
     fn prune(&self) {
         let now = Instant::now();
-        self.requests.lock().unwrap().retain(|_, r| r.expires > now);
-        self.codes.lock().unwrap().retain(|_, c| c.expires > now);
+        self.requests
+            .lock()
+            .ignore_poison()
+            .retain(|_, r| r.expires > now);
+        self.codes
+            .lock()
+            .ignore_poison()
+            .retain(|_, c| c.expires > now);
     }
 }
 
@@ -204,7 +212,7 @@ fn www_authenticate(base: &str, scope: &str, error: Option<&str>) -> HeaderValue
     if let Some(e) = error {
         v.push_str(&format!(", error=\"{e}\""));
     }
-    HeaderValue::from_str(&v).expect("ascii header")
+    HeaderValue::from_str(&v).unwrap_or_else(|_| HeaderValue::from_static("Bearer"))
 }
 
 /// Every route on the agent listener answers only to loopback Host names.
@@ -379,7 +387,7 @@ pub async fn authorize_get(
         admin_requested,
         shared.secret.is_some(),
     );
-    let mut requests = shared.pending.requests.lock().unwrap();
+    let mut requests = shared.pending.requests.lock().ignore_poison();
     if requests.len() >= MAX_PENDING {
         return error_page("too many pending authorization requests, try later");
     }
@@ -426,7 +434,7 @@ pub async fn authorize_post(
         .pending
         .requests
         .lock()
-        .unwrap()
+        .ignore_poison()
         .contains_key(&f.request_id)
     {
         return error_page("authorization request expired, start again");
@@ -457,7 +465,7 @@ pub async fn authorize_post(
         .pending
         .requests
         .lock()
-        .unwrap()
+        .ignore_poison()
         .remove(&f.request_id)
     else {
         return error_page("authorization request expired, start again");
@@ -478,7 +486,7 @@ pub async fn authorize_post(
             if req.admin_requested && f.admin.is_some() {
                 scope = format!("{scope} {SCOPE_ADMIN}");
             }
-            shared.pending.codes.lock().unwrap().insert(
+            shared.pending.codes.lock().ignore_poison().insert(
                 code.clone(),
                 AuthCode {
                     client: req.client,
@@ -532,10 +540,9 @@ pub async fn token(
     shared.pending.prune();
     let (gid, grant, aud) = match f.grant_type.as_str() {
         "authorization_code" => {
-            let Some(code) = f
-                .code
-                .and_then(|c| shared.pending.codes.lock().unwrap().remove(&c))
-            else {
+            let Some(code) = f.code.and_then(|c| {
+                shared.pending.codes.lock().ignore_poison().remove(&c)
+            }) else {
                 return token_error("invalid_grant");
             };
             let Some(verifier) = f
@@ -627,7 +634,7 @@ async fn fetch_client(
     let host = url.host_str().unwrap_or_default().to_owned();
 
     let (resolver, outbounds, dispatcher) = {
-        let c = shared.components.read().unwrap();
+        let c = shared.components.read().ignore_poison();
         (
             c.dns_resolver.clone(),
             c.outbound_manager.clone(),

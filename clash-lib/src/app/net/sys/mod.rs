@@ -35,6 +35,7 @@ use self::macos as platform;
 use self::other as platform;
 #[cfg(windows)]
 use self::windows as platform;
+use crate::common::utils::LockResultExt;
 
 pub use platform::{
     EventSource, carries_outbound, default_interface, route_interface,
@@ -51,7 +52,7 @@ pub(crate) struct ReceivingTun(u32);
 #[cfg(feature = "tun")]
 impl ReceivingTun {
     pub(crate) fn register(index: u32) -> Self {
-        RECEIVING_TUNS.lock().unwrap().push(index);
+        RECEIVING_TUNS.lock().ignore_poison().push(index);
         Self(index)
     }
 }
@@ -59,7 +60,7 @@ impl ReceivingTun {
 #[cfg(feature = "tun")]
 impl Drop for ReceivingTun {
     fn drop(&mut self) {
-        let mut indices = RECEIVING_TUNS.lock().unwrap();
+        let mut indices = RECEIVING_TUNS.lock().ignore_poison();
         if let Some(pos) = indices.iter().position(|&index| index == self.0) {
             indices.swap_remove(pos);
         }
@@ -67,7 +68,7 @@ impl Drop for ReceivingTun {
 }
 
 pub(crate) fn is_receiving_tun(index: u32) -> bool {
-    RECEIVING_TUNS.lock().unwrap().contains(&index)
+    RECEIVING_TUNS.lock().ignore_poison().contains(&index)
 }
 
 /// Whether a socket with `mark` sending `protocol` to `dst` would enter one of

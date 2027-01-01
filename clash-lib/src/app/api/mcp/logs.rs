@@ -8,7 +8,7 @@ use serde::Serialize;
 use tokio::sync::broadcast::{Sender, error::RecvError};
 use tokio_util::sync::CancellationToken;
 
-use crate::app::logging::LogEvent;
+use crate::{app::logging::LogEvent, common::utils::LockResultExt};
 
 const CAP: usize = 1000;
 
@@ -56,7 +56,7 @@ impl LogBuffer {
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default();
-                let mut q = buf.0.lock().unwrap();
+                let mut q = buf.0.lock().ignore_poison();
                 if q.len() >= CAP {
                     q.pop_front();
                 }
@@ -71,7 +71,7 @@ impl LogBuffer {
     }
 
     pub fn snapshot(&self) -> Vec<LogLine> {
-        self.0.lock().unwrap().iter().cloned().collect()
+        self.0.lock().ignore_poison().iter().cloned().collect()
     }
 }
 

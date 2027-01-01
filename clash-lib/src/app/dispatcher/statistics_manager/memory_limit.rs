@@ -1,4 +1,5 @@
-use std::sync::{PoisonError, atomic::Ordering};
+use crate::common::utils::LockResultExt;
+use std::sync::atomic::Ordering;
 
 use memory_stats::memory_stats;
 use tokio::sync::oneshot::Sender;
@@ -212,10 +213,7 @@ impl Manager {
         if (current as u64) > limit_u64 {
             if self.live_admission_limit.is_some() {
                 let (tcp, udp) = {
-                    let connections = self
-                        .connections
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let connections = self.lock_connections();
                     let udp = connections
                         .values()
                         .filter(|(info, _)| {
@@ -231,8 +229,9 @@ impl Manager {
             }
             // 1. Clear closed_flows ring buffer (biggest business-layer cache)
             {
-                let ring =
-                    std::mem::take(&mut self.closed_flows.lock().unwrap().ring);
+                let ring = std::mem::take(
+                    &mut self.closed_flows.lock().ignore_poison().ring,
+                );
                 let freed = ring.len();
                 if freed > 0 {
                     self.publish_event(
@@ -303,7 +302,7 @@ impl Manager {
                 // freeze all new connections.  Read-decide-remove under the
                 // lock, then drop the lock before signaling.
                 let (count, to_close, mut pending_close) = {
-                    let mut connections = self.connections.lock().unwrap();
+                    let mut connections = self.lock_connections();
                     let count = connections.len() as u64;
                     if count == 0 {
                         return;

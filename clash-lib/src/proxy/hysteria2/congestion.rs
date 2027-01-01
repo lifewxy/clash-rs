@@ -1,3 +1,4 @@
+use crate::common::utils::LockResultExt;
 use std::{
     sync::{Arc, RwLock},
     time::Instant,
@@ -182,28 +183,28 @@ impl Controller for Brutal {
 pub struct DynController(Arc<RwLock<Box<dyn Controller>>>);
 impl DynController {
     pub fn set_controller(&self, controller: Box<dyn Controller>) {
-        *self.0.write().unwrap() = controller;
+        *self.0.write().ignore_poison() = controller;
     }
 }
 
 impl Controller for DynController {
     fn initial_window(&self) -> u64 {
-        self.0.read().unwrap().initial_window()
+        self.0.read().ignore_poison().initial_window()
     }
 
     fn window(&self) -> u64 {
-        self.0.read().unwrap().window()
+        self.0.read().ignore_poison().window()
     }
 
     fn on_sent(&mut self, now: Instant, bytes: u64, last_packet_number: u64) {
         self.0
             .write()
-            .unwrap()
+            .ignore_poison()
             .on_sent(now, bytes, last_packet_number)
     }
 
     fn on_mtu_update(&mut self, new_mtu: u16) {
-        self.0.write().unwrap().on_mtu_update(new_mtu)
+        self.0.write().ignore_poison().on_mtu_update(new_mtu)
     }
 
     fn on_end_acks(
@@ -213,7 +214,7 @@ impl Controller for DynController {
         app_limited: bool,
         largest_packet_num_acked: Option<u64>,
     ) {
-        self.0.write().unwrap().on_end_acks(
+        self.0.write().ignore_poison().on_end_acks(
             now,
             in_flight,
             app_limited,
@@ -228,7 +229,7 @@ impl Controller for DynController {
         is_persistent_congestion: bool,
         lost_bytes: u64,
     ) {
-        self.0.write().unwrap().on_congestion_event(
+        self.0.write().ignore_poison().on_congestion_event(
             now,
             sent,
             is_persistent_congestion,
@@ -246,7 +247,7 @@ impl Controller for DynController {
     ) {
         self.0
             .write()
-            .unwrap()
+            .ignore_poison()
             .on_ack(now, sent, bytes, app_limited, rtt)
     }
 

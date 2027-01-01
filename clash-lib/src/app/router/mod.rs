@@ -563,7 +563,7 @@ impl Router {
                         http.header,
                         resolver.clone(),
                         None,
-                    );
+                    )?;
                     RuleProviderOptions {
                         format: http.format.unwrap_or_default(),
                         interval: Some(Duration::from_secs(http.interval)),
@@ -577,7 +577,9 @@ impl Router {
                         PathBuf::from(cwd.clone())
                             .join(&file.path)
                             .to_str()
-                            .unwrap(),
+                            .ok_or_else(|| {
+                                Error::InvalidConfig("invalid provider path".into())
+                            })?,
                     );
                     RuleProviderOptions {
                         format: file.format.unwrap_or_default(),

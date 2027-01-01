@@ -12,6 +12,7 @@
 //! send. When the queue is full `try_send` reports `WouldBlock`, and
 //! [`Sender::poll_ready`] wakes the waiting drivers once the thread drains it.
 
+use crate::common::utils::LockResultExt;
 use std::{
     future::poll_fn,
     io,
@@ -47,7 +48,7 @@ struct Shared {
 
 impl Shared {
     fn wake(&self) {
-        for waker in self.waiting.lock().unwrap().drain(..) {
+        for waker in self.waiting.lock().ignore_poison().drain(..) {
             waker.wake();
         }
     }
@@ -97,7 +98,7 @@ impl<M: Send + 'static> Sender<M> {
             return Poll::Ready(Ok(()));
         }
         {
-            let mut waiting = self.shared.waiting.lock().unwrap();
+            let mut waiting = self.shared.waiting.lock().ignore_poison();
             if !waiting.iter().any(|w| w.will_wake(cx.waker())) {
                 waiting.push(cx.waker().clone());
             }
@@ -131,7 +132,13 @@ impl<M: Send + 'static> Sender<M> {
             tracing::warn!("dropping QUIC transmit with unmatched 1-RTT packet");
             return Ok(());
         };
-        let mut buf = self.shared.pool.lock().unwrap().pop().unwrap_or_default();
+        let mut buf = self
+            .shared
+            .pool
+            .lock()
+            .ignore_poison()
+            .pop()
+            .unwrap_or_default();
         buf.extend_from_slice(contents);
         permit.send(Queued {
             meta,
@@ -163,7 +170,7 @@ async fn send_loop<M, S>(
             // UDP is lossy anyway; QUIC recovers the packet.
             tracing::debug!("offloaded UDP send failed: {e}");
         }
-        let mut pool = shared.pool.lock().unwrap();
+        let mut pool = shared.pool.lock().ignore_poison();
         if pool.len() < QUEUE_DEPTH {
             queued.contents.clear();
             pool.push(queued.contents);

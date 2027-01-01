@@ -1,10 +1,22 @@
 use rand::distr::uniform::{SampleRange, SampleUniform};
 use sha2::Digest;
 use std::{
-    fmt::Write,
     path::Path,
+    sync::{LockResult, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+pub(crate) trait LockResultExt<T> {
+    /// Keep the guard after a panic without clearing the lock's poison flag.
+    /// Only use this when the protected state tolerates interrupted updates.
+    fn ignore_poison(self) -> T;
+}
+
+impl<T> LockResultExt<T> for LockResult<T> {
+    fn ignore_poison(self) -> T {
+        self.unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 pub fn rand_range<T, R>(range: R) -> T
 where
@@ -19,11 +31,7 @@ pub fn rand_fill(buf: &mut [u8]) {
 }
 
 pub fn encode_hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        write!(&mut s, "{b:02x}").unwrap();
-    }
-    s
+    hex::encode(bytes)
 }
 
 pub fn sha256(bytes: &[u8]) -> Vec<u8> {
@@ -32,10 +40,10 @@ pub fn sha256(bytes: &[u8]) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
-pub fn md5(bytes: &[u8]) -> Vec<u8> {
+pub fn md5(bytes: &[u8]) -> [u8; 16] {
     let mut hasher = md5::Md5::new();
     hasher.update(bytes);
-    hasher.finalize().to_vec()
+    hasher.finalize().into()
 }
 
 pub fn md5_str(bytes: &[u8]) -> String {
@@ -152,5 +160,24 @@ mod write_atomic_tests {
         }
         assert!(write_atomic(&path, b"new").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LockResultExt;
+    use std::sync::Mutex;
+
+    #[test]
+    fn ignore_poison_preserves_the_guard_and_poison_flag() {
+        let lock = Mutex::new(0);
+        let result = std::panic::catch_unwind(|| {
+            let mut guard = lock.lock().ignore_poison();
+            *guard = 42;
+            panic!("simulate an interrupted update");
+        });
+        assert!(result.is_err());
+        assert_eq!(*lock.lock().ignore_poison(), 42);
+        assert!(lock.is_poisoned());
     }
 }

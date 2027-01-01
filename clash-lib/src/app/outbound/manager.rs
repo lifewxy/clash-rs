@@ -404,15 +404,15 @@ impl OutboundManager {
 
         // insert GLOBAL
         let mut g = vec![];
-        let mut keys = handlers.keys().collect::<Vec<_>>();
-        keys.sort_by(|a, b| {
+        let mut keys = handlers.iter().collect::<Vec<_>>();
+        keys.sort_by(|(a, _), (b, _)| {
             proxy_names
                 .iter()
                 .position(|x| &x == a)
                 .cmp(&proxy_names.iter().position(|x| &x == b))
         });
-        for name in keys {
-            g.push(handlers.get(name).unwrap().clone());
+        for (_, handler) in keys {
+            g.push(handler.clone());
         }
         let hc = HealthCheck::new(
             g.clone(),
@@ -481,12 +481,7 @@ impl OutboundManager {
         outbound_groups: Vec<OutboundGroupProtocol>,
         cache_store: ThreadSafeCacheFile,
     ) -> Result<(), Error> {
-        // Sort outbound groups to ensure dependencies are resolved
-        let mut outbound_groups = outbound_groups;
-        proxy_groups_dag_sort(&mut outbound_groups)?;
-
-        // Initialize handlers for each outbound group protocol
-        for outbound_group in outbound_groups.iter() {
+        for outbound_group in proxy_groups_dag_sort(&outbound_groups)? {
             let name = outbound_group.name().to_owned();
             let group = Group {
                 name: name.as_str().into(),
@@ -667,7 +662,7 @@ impl OutboundManager {
                             .provider_resolver()
                             .unwrap_or_else(|| resolver.clone()),
                         proxy.map(|p| (p, outbounds.clone())),
-                    );
+                    )?;
                     (
                         Arc::new(vehicle) as ThreadSafeProviderVehicle,
                         http.interval.unwrap_or(86400),
@@ -679,7 +674,9 @@ impl OutboundManager {
                         PathBuf::from(cwd.clone())
                             .join(&file.path)
                             .to_str()
-                            .unwrap(),
+                            .ok_or_else(|| {
+                                Error::InvalidConfig("invalid provider path".into())
+                            })?,
                     );
                     (
                         Arc::new(vehicle) as ThreadSafeProviderVehicle,
