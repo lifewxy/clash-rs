@@ -87,8 +87,7 @@ async fn handshake(
                 }
             };
 
-            s.read_exact(&mut buf[..1]).await?;
-            let plen = buf[0] as usize;
+            let plen = s.read_u8().await? as usize;
             buf.resize(plen, 0);
             s.read_exact(&mut buf[..]).await?;
             let pass = match str::from_utf8(buf) {
@@ -319,6 +318,42 @@ mod tests {
             client.read_exact(&mut reply).await?;
             assert_eq!(reply, [SOCKS5_VERSION, auth_methods::NO_METHODS]);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn empty_username_is_rejected() -> anyhow::Result<()> {
+        let listener =
+            tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await?;
+        let mut client = TcpStream::connect(listener.local_addr()?).await?;
+        let (mut server, _) = listener.accept().await?;
+        client
+            .write_all(&[SOCKS5_VERSION, 1, auth_methods::USER_PASS])
+            .await?;
+        client.write_all(&[1, 0, 1, b'p']).await?;
+
+        let auth: ThreadSafeAuthenticator =
+            Arc::new(PlainAuthenticator::new(vec![User::new(
+                "u".to_owned(),
+                "p".to_owned(),
+            )]));
+        let result = handshake(&mut server, &mut BytesMut::new(), &auth).await;
+        let err = result
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("handshake passed"))?;
+        assert_eq!(FailureReason::of(&err), FailureReason::AuthenticationFailed);
+        let mut reply = [0; 4];
+        client.read_exact(&mut reply).await?;
+        assert_eq!(
+            reply,
+            [
+                SOCKS5_VERSION,
+                auth_methods::USER_PASS,
+                1,
+                response_code::FAILURE
+            ]
+        );
         Ok(())
     }
 }
