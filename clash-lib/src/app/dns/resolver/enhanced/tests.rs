@@ -1831,13 +1831,14 @@ async fn missing_names_are_cached_as_long_as_the_soa_says() -> anyhow::Result<()
             resolver.main = vec![upstream.clone()];
             resolver.lru_cache =
                 Some(std::sync::RwLock::new(super::ResponseCacheState::new(16)));
-            for _ in 0..2 {
+            for ttl in [60, 30] {
                 let reply = resolver.exchange(&a_query("missing.test.")).await?;
                 assert_eq!(reply.metadata.response_code, rcode);
                 assert_eq!(
                     reply.authorities.first().map(|x| &x.data),
                     authority.as_ref()
                 );
+                assert!(reply.authorities.iter().all(|x| x.ttl <= ttl));
             }
             assert_eq!(upstream.calls.load(Ordering::SeqCst), calls);
 

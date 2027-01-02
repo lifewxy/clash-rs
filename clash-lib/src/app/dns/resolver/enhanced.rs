@@ -458,9 +458,15 @@ impl EnhancedResolver {
                 rr::RData::SOA(soa) => Some(r.ttl.min(soa.minimum)),
                 _ => None,
             })?;
+            let ttl = ttl.min(MAX_NEGATIVE_TTL);
+            // Clients must not keep the cached reply for longer than we do.
+            let mut authorities = msg.authorities.clone();
+            for record in &mut authorities {
+                record.ttl = record.ttl.min(ttl);
+            }
             let mut entry = NoRecords::new(q.clone(), msg.metadata.response_code);
-            entry.negative_ttl = Some(ttl.min(MAX_NEGATIVE_TTL));
-            entry.authorities = Some(msg.authorities.clone().into());
+            entry.negative_ttl = Some(ttl);
+            entry.authorities = Some(authorities.into());
             return Some(Err(NetDnsError::NoRecordsFound(entry).into()));
         }
         if msg.metadata.response_code == op::ResponseCode::NXDomain {
