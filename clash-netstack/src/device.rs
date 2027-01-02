@@ -13,6 +13,8 @@ pub struct NetstackDevice {
     /// ICMP has no flow control, so unlike TCP its queue needs a bound.
     icmp_sender: mpsc::Sender<Packet>,
     icmp_queue: mpsc::Receiver<Packet>,
+    /// The queues take turns, so neither can starve the other.
+    icmp_turn: bool,
 
     tx_sender: mpsc::Sender<Packet>,
     /// An inbound packet is queued but the last `receive()` could not take
@@ -43,6 +45,7 @@ impl NetstackDevice {
             rx_queue,
             icmp_sender,
             icmp_queue,
+            icmp_turn: false,
             tx_sender,
             tx_blocked: false,
             tx_full: false,
@@ -103,11 +106,17 @@ impl Device for NetstackDevice {
         let permit = self.tx_sender.try_reserve().ok();
         self.tx_blocked = permit.is_none();
         let permit = permit?;
-        let packet = self
-            .rx_queue
-            .try_recv()
-            .or_else(|_| self.icmp_queue.try_recv())
-            .ok()?;
+        self.icmp_turn = !self.icmp_turn;
+        let packet = if self.icmp_turn {
+            self.icmp_queue
+                .try_recv()
+                .or_else(|_| self.rx_queue.try_recv())
+        } else {
+            self.rx_queue
+                .try_recv()
+                .or_else(|_| self.icmp_queue.try_recv())
+        }
+        .ok()?;
 
         let rx_token = RxTokenImpl { packet };
         let tx_token = TxTokenImpl { tx_sender: permit };
