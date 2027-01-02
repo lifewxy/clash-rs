@@ -317,6 +317,7 @@ async fn segments_survive_the_round_trip() -> anyhow::Result<()> {
         src_ip: None,
     })?;
 
+    let sent: Vec<_> = sent.chunks(1200).collect();
     let mut received = Vec::new();
     while received.len() < sent.len() {
         let mut buf = vec![0; 1500 * rx.max_receive_segments()];
@@ -325,7 +326,8 @@ async fn segments_survive_the_round_trip() -> anyhow::Result<()> {
             rx.poll_recv(cx, &mut [IoSliceMut::new(&mut buf)], &mut meta)
         });
         tokio::time::timeout(std::time::Duration::from_secs(5), receive).await??;
-        received.extend_from_slice(&buf[..meta[0].len]);
+        let datagrams = buf[..meta[0].len].chunks(meta[0].stride);
+        received.extend(datagrams.map(<[u8]>::to_vec));
     }
     assert_eq!(received, sent);
     Ok(())
