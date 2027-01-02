@@ -77,7 +77,6 @@ impl V2rayWsClient {
                 path
             },
             headers,
-            None,
             0,
             "".to_owned(),
         );

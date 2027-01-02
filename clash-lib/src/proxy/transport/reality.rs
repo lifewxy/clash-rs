@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
     client::{
-        RealityConfig, WebPkiServerVerifier,
+        RealityConfig, Resumption, Tls12Resumption, WebPkiServerVerifier,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
     pki_types::{CertificateDer, ServerName, UnixTime},
@@ -130,6 +130,11 @@ impl Client {
         if let Some(fingerprint) = self.client_fingerprint {
             fingerprint.apply(&mut config);
         }
+        // The config lives for one connection, so stored tickets are never
+        // used. TLS 1.2 tickets stay on to keep their extension in the
+        // ClientHello.
+        config.resumption = Resumption::disabled()
+            .tls12_resumption(Tls12Resumption::SessionIdOrTickets);
         Ok(config)
     }
 

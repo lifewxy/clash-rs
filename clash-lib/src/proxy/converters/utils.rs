@@ -161,7 +161,6 @@ impl From<(Option<&String>, &WsOpt, &CommonConfigOptions)> for WsClient {
             common.port,
             path,
             headers,
-            None,
             max_early_data,
             early_data_header_name,
         )

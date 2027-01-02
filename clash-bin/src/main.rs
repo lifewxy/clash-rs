@@ -62,6 +62,10 @@ fn tune_jemalloc() {
         return;
     }
 
+    // Without it an arena only purges when it is used again, so idle arenas
+    // keep their dirty pages.
+    let _ = tikv_jemalloc_ctl::background_thread::write(true);
+
     // dirty_decay_ms: how long dirty pages are kept before being purged.
     // Shorter = faster RSS reclamation, slightly more CPU.
     //

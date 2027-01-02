@@ -31,12 +31,19 @@ const PATH_AND_QUERY_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'|')
     .add(b'}');
 
+/// The default 128 KiB read buffer is held, and zeroed again, by every idle
+/// connection.
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .read_buffer_size(16 * 1024)
+        .write_buffer_size(16 * 1024)
+}
+
 pub struct Client {
     server: String,
     port: u16,
     path: String,
     headers: HashMap<String, String>,
-    ws_config: Option<WebSocketConfig>,
     max_early_data: usize,
     early_data_header_name: String,
 }
@@ -47,7 +54,6 @@ impl Client {
         port: u16,
         path: String,
         headers: HashMap<String, String>,
-        ws_config: Option<WebSocketConfig>,
         max_early_data: usize,
         early_data_header_name: String,
     ) -> Self {
@@ -56,7 +62,6 @@ impl Client {
             port,
             path,
             headers,
-            ws_config,
             max_early_data,
             early_data_header_name,
         }
@@ -92,14 +97,13 @@ impl Transport for Client {
             let early_data_conn = WebsocketEarlyDataConn::new(
                 stream,
                 req,
-                self.ws_config,
                 self.early_data_header_name.clone(),
                 self.max_early_data,
             );
             Ok(Box::new(early_data_conn))
         } else {
             let (stream, resp) =
-                client_async_with_config(req, stream, self.ws_config)
+                client_async_with_config(req, stream, Some(ws_config()))
                     .await
                     .map_err(websocket::ws_io_error)?;
 
@@ -133,7 +137,6 @@ mod tests {
             "/a/./b/../already%20encoded/中文 path?ed=2048&name=中文%20value"
                 .to_owned(),
             HashMap::from([("Host".to_owned(), "example.com".to_owned())]),
-            None,
             0,
             String::new(),
         );
@@ -195,7 +198,6 @@ mod tests {
             443,
             "/".to_owned(),
             HashMap::from([("Host".to_owned(), "example.com".to_owned())]),
-            None,
             0,
             String::new(),
         );
@@ -210,7 +212,6 @@ mod tests {
             443,
             "/".to_owned(),
             HashMap::from([("bad\nheader".to_owned(), "value".to_owned())]),
-            None,
             0,
             String::new(),
         );

@@ -369,7 +369,6 @@ mod tests {
             [("Host".to_owned(), "example.org".to_owned())]
                 .into_iter()
                 .collect::<HashMap<_, _>>(),
-            None,
             0,
             "".to_owned(),
         );

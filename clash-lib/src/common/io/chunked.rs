@@ -273,7 +273,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin, C: ChunkDecoder + Unpin> AsyncRead
                 &mut this.rbuf,
             ) {
                 Poll::Pending if produced => return Poll::Ready(Ok(())),
-                Poll::Pending => return Poll::Pending,
+                Poll::Pending => {
+                    // An idle stream should not hold on to its buffer.
+                    if this.rbuf.is_empty() {
+                        this.rbuf = BytesMut::new();
+                    }
+                    return Poll::Pending;
+                }
                 Poll::Ready(Ok(0)) => this.inner_eof = true,
                 Poll::Ready(Ok(_)) => {}
                 Poll::Ready(Err(e)) => return this.fail_read(produced, e),
@@ -718,6 +724,21 @@ pub(crate) mod tests {
         let mut buf = ReadBuf::new(&mut mem);
         assert!(matches!(poll_once(&mut s, &mut buf), Poll::Ready(Ok(()))));
         assert_eq!(buf.filled(), b"world");
+    }
+
+    #[test]
+    fn idle_stream_holds_no_read_buffer() {
+        let mut s = ChunkedStream::new(
+            Scripted::new(vec![Step::Data(wire(&[b"hello"])), Step::Pending]),
+            toy(),
+        );
+        let mut mem = [0u8; 5];
+        let mut buf = ReadBuf::new(&mut mem);
+        assert!(matches!(poll_once(&mut s, &mut buf), Poll::Ready(Ok(()))));
+        assert!(s.rbuf.capacity() > 0);
+        let mut buf = ReadBuf::new(&mut mem);
+        assert!(poll_once(&mut s, &mut buf).is_pending());
+        assert_eq!(s.rbuf.capacity(), 0);
     }
 
     #[tokio::test]
