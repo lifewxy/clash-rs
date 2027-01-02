@@ -179,7 +179,7 @@ mod tests {
         let mut handler = Box::pin(handler);
         let (out, mut sent) = mpsc::channel(1);
         let (_, mut client) =
-            oxi_tun::UdpSocket::new(mpsc::unbounded_channel().1, out).split();
+            oxi_tun::UdpSocket::new(mpsc::channel(1).1, out).split();
         let mut query = Message::query();
         query.add_query(Query::query(
             Name::from_ascii("pending.example.")?,

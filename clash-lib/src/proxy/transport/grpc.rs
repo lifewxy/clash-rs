@@ -15,7 +15,7 @@ use tracing::warn;
 
 use super::{
     Transport,
-    h2::H2Sink,
+    h2::{H2_INITIAL_CONN_WINDOW, H2_INITIAL_STREAM_WINDOW, H2Sink},
     h2_io_error, http_status_error,
     message_io::{Duplex, MessageIo},
 };
@@ -57,8 +57,8 @@ impl Client {
 impl Transport for Client {
     async fn proxy_stream(&self, stream: AnyStream) -> std::io::Result<AnyStream> {
         let (client, h2) = h2::client::Builder::new()
-            .initial_connection_window_size(0x7FFFFFFF)
-            .initial_window_size(0x7FFFFFFF)
+            .initial_connection_window_size(H2_INITIAL_CONN_WINDOW)
+            .initial_window_size(H2_INITIAL_STREAM_WINDOW)
             .initial_max_send_streams(1024)
             .enable_push(false)
             .handshake(stream)

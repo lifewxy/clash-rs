@@ -15,10 +15,11 @@ unsafe impl Sync for LockFreeRingBuffer {}
 
 impl LockFreeRingBuffer {
     pub fn new(capacity: usize) -> Self {
-        let mut storage = Vec::with_capacity(capacity);
-        storage.resize_with(capacity, || UnsafeCell::new(0));
+        // Zeroed pages take no memory until they are written.
+        let buffer = Box::new_zeroed_slice(capacity);
         Self {
-            buffer: storage.into_boxed_slice(),
+            // SAFETY: all-zero bytes are valid `UnsafeCell<u8>` values.
+            buffer: unsafe { buffer.assume_init() },
             capacity,
             write_pos: AtomicUsize::new(0),
             read_pos: AtomicUsize::new(0),

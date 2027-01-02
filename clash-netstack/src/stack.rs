@@ -1,4 +1,4 @@
-use crate::log_shim::debug;
+use crate::log_shim::{debug, trace};
 use bytes::Bytes;
 use futures::Stream;
 use smoltcp::wire::IpProtocol;
@@ -14,6 +14,9 @@ use crate::{
     packet::IpPacket,
     tcp_listener::{DEFAULT_TCP_BUFFER_SIZE, TcpListener},
 };
+
+/// Bound on queued UDP packets in each direction.
+const UDP_QUEUE_SIZE: usize = 4096;
 
 /// Thin `Stream` wrapper around a bounded `mpsc::Receiver`.
 struct ReceiverStream(mpsc::Receiver<Packet>);
@@ -36,7 +39,7 @@ impl Stream for ReceiverStream {
 /// Application can Stream the packets from the stack
 pub struct NetStack {
     // where the packets get into UDP Stack
-    udp_inbound: mpsc::UnboundedSender<Packet>,
+    udp_inbound: mpsc::Sender<Packet>,
     // inject TCP packets into the stack
     // where the packets get into TCP Stack
     tcp_inbound: mpsc::UnboundedSender<Packet>,
@@ -110,14 +113,14 @@ impl NetStack {
     ) {
         let (tcp_packet_sender, tcp_packet_receiver) =
             mpsc::channel::<Packet>(options.tcp_tx_capacity);
-        // UDP uses a separate bounded channel.  UDP is inherently lossy so
+        // UDP uses separate bounded channels.  UDP is inherently lossy so
         // drop-on-full (via try_send) is correct; the bound prevents unbounded
-        // memory growth if a remote floods responses faster than the consumer
+        // memory growth if either side floods packets faster than the consumer
         // can drain them.
-        let (udp_packet_sender, udp_packet_receiver) = mpsc::channel::<Packet>(4096);
-
+        let (udp_packet_sender, udp_packet_receiver) =
+            mpsc::channel::<Packet>(UDP_QUEUE_SIZE);
         let (udp_inbound_app, udp_outbound_stack) =
-            mpsc::unbounded_channel::<Packet>();
+            mpsc::channel::<Packet>(UDP_QUEUE_SIZE);
 
         // this UdpSocket is essentially an Iface for UDP but much simpler as it
         // only does packets forwarding
@@ -149,14 +152,14 @@ impl NetStack {
 }
 
 pub struct StackSplitSink {
-    udp_inbound: mpsc::UnboundedSender<Packet>,
+    udp_inbound: mpsc::Sender<Packet>,
     tcp_inbound: mpsc::UnboundedSender<Packet>,
 
     packet_container: Option<(Packet, IpProtocol)>,
 }
 impl StackSplitSink {
     pub fn new(
-        udp_inbound: mpsc::UnboundedSender<Packet>,
+        udp_inbound: mpsc::Sender<Packet>,
         tcp_inbound: mpsc::UnboundedSender<Packet>,
     ) -> Self {
         Self {
@@ -173,7 +176,7 @@ impl futures::Sink<Packet> for StackSplitSink {
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<(), Self::Error>> {
-        // Both inbound channels are unbounded, so flushing never waits.
+        // TCP is unbounded and UDP drops when full, so flushing never waits.
         self.poll_flush(cx)
     }
 
@@ -220,9 +223,10 @@ impl futures::Sink<Packet> for StackSplitSink {
 
         match proto {
             IpProtocol::Udp => {
-                // The UDP socket is gone for good; drop the packet.
-                if let Err(e) = self.udp_inbound.send(item) {
-                    debug!("Failed to send UDP packet: {e}");
+                // The queue is full or the UDP socket is gone for good; drop
+                // the packet.
+                if let Err(e) = self.udp_inbound.try_send(item) {
+                    trace!("Failed to send UDP packet: {e}");
                 }
             }
             IpProtocol::Tcp | IpProtocol::Icmp | IpProtocol::Icmpv6 => {

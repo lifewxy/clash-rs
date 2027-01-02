@@ -344,22 +344,21 @@ mod tests {
                 .await?;
         let host = &runtime.tun_runner.host;
         let generation = host.handler().await;
-        let (input, incoming) = mpsc::unbounded_channel();
+        let (input, incoming) = mpsc::channel(1);
         let (output, _replies) = mpsc::channel(1);
         let mut udp =
             std::pin::pin!(generation.run_udp(UdpSocket::new(incoming, output)));
         assert!(futures::poll!(&mut udp).is_pending());
 
         let (tx, mut packets) = mpsc::channel(1);
-        let (_, mut client) =
-            UdpSocket::new(mpsc::unbounded_channel().1, tx).split();
+        let (_, mut client) = UdpSocket::new(mpsc::channel(1).1, tx).split();
         let src: std::net::SocketAddr = "192.0.2.1:1234".parse()?;
         let dst: std::net::SocketAddr = "192.0.2.2:1234".parse()?;
         client.send((vec![1], src, dst).into()).await?;
         host.network_changes()
             .publish_binding(local_interface()?)
             .await;
-        input.send(packets.try_recv()?)?;
+        input.try_send(packets.try_recv()?)?;
         assert!(futures::poll!(&mut udp).is_ready());
         Ok(())
     }

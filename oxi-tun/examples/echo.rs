@@ -150,7 +150,7 @@ mod tests {
     #[tokio::test]
     async fn udp_reverses_endpoints_and_releases_socket_on_cancel()
     -> anyhow::Result<()> {
-        let (input, inbound) = mpsc::unbounded_channel();
+        let (input, inbound) = mpsc::channel(1);
         let (outbound, mut output) = mpsc::channel(1);
         {
             let mut echo = std::pin::pin!(
@@ -163,7 +163,7 @@ mod tests {
                 PacketBuilder::ipv4(CLIENT, SERVER, 64)
                     .udp(40000, 7)
                     .write(&mut wire, payload)?;
-                input.send(Packet::new(wire))?;
+                input.try_send(Packet::new(wire))?;
                 assert!(futures::poll!(&mut echo).is_pending());
 
                 let mut expected = Vec::new();

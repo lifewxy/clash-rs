@@ -1352,3 +1352,30 @@ async fn test_malformed_packets_are_skipped() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+/// Nothing slows down a sender of UDP, so a stalled reader must not let the
+/// queue grow without bound.
+#[tokio::test]
+async fn test_udp_queue_is_bounded() -> std::io::Result<()> {
+    init();
+    let (stack, _tcp_listener, udp) = NetStack::new();
+    let (mut stack_sink, _stack_stream) = stack.split();
+    let mut packet = Vec::new();
+    etherparse::PacketBuilder::ipv4([10, 0, 0, 2], [1, 1, 1, 1], 64)
+        .udp(1234, 53)
+        .write(&mut packet, b"query")
+        .map_err(std::io::Error::other)?;
+    let packet = bytes::Bytes::from(packet);
+    for _ in 0..5000 {
+        stack_sink.send(Packet::new(packet.clone())).await?;
+    }
+    drop(stack_sink);
+
+    let (mut read, _write) = udp.split();
+    let mut queued = 0;
+    while read.recv().await.is_some() {
+        queued += 1;
+    }
+    assert_eq!(queued, 4096);
+    Ok(())
+}

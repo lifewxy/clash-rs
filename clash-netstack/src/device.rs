@@ -5,9 +5,16 @@ use smoltcp::{
 };
 use tokio::sync::mpsc;
 
+const ICMP_QUEUE_SIZE: usize = 256;
+
 pub struct NetstackDevice {
     rx_sender: mpsc::UnboundedSender<Packet>,
     rx_queue: mpsc::UnboundedReceiver<Packet>,
+    /// ICMP has no flow control, so unlike TCP its queue needs a bound.
+    icmp_sender: mpsc::Sender<Packet>,
+    icmp_queue: mpsc::Receiver<Packet>,
+    /// The queues take turns, so neither can starve the other.
+    icmp_turn: bool,
 
     tx_sender: mpsc::Sender<Packet>,
     /// An inbound packet is queued but the last `receive()` could not take
@@ -31,10 +38,14 @@ impl NetstackDevice {
         capabilities.medium = Medium::Ip;
 
         let (rx_sender, rx_queue) = mpsc::unbounded_channel::<Packet>();
+        let (icmp_sender, icmp_queue) = mpsc::channel(ICMP_QUEUE_SIZE);
 
         Self {
             rx_sender,
             rx_queue,
+            icmp_sender,
+            icmp_queue,
+            icmp_turn: false,
             tx_sender,
             tx_blocked: false,
             tx_full: false,
@@ -44,6 +55,10 @@ impl NetstackDevice {
 
     pub fn create_injector(&self) -> mpsc::UnboundedSender<Packet> {
         self.rx_sender.clone()
+    }
+
+    pub fn create_icmp_injector(&self) -> mpsc::Sender<Packet> {
+        self.icmp_sender.clone()
     }
 
     pub fn tx_blocked(&self) -> bool {
@@ -62,7 +77,7 @@ impl NetstackDevice {
 
     /// Inbound packets are waiting to be handed to smoltcp.
     pub fn rx_pending(&self) -> bool {
-        !self.rx_queue.is_empty()
+        !self.rx_queue.is_empty() || !self.icmp_queue.is_empty()
     }
 
     /// A handle for awaiting outbound capacity while `tx_blocked()`.
@@ -84,14 +99,24 @@ impl Device for NetstackDevice {
         // the inbound packet even when try_reserve() subsequently fails,
         // silently dropping ACKs and preventing smoltcp from advancing
         // its send window.
-        if self.rx_queue.is_empty() {
+        if !self.rx_pending() {
             self.tx_blocked = false;
             return None;
         }
         let permit = self.tx_sender.try_reserve().ok();
         self.tx_blocked = permit.is_none();
         let permit = permit?;
-        let packet = self.rx_queue.try_recv().ok()?;
+        self.icmp_turn = !self.icmp_turn;
+        let packet = if self.icmp_turn {
+            self.icmp_queue
+                .try_recv()
+                .or_else(|_| self.rx_queue.try_recv())
+        } else {
+            self.rx_queue
+                .try_recv()
+                .or_else(|_| self.icmp_queue.try_recv())
+        }
+        .ok()?;
 
         let rx_token = RxTokenImpl { packet };
         let tx_token = TxTokenImpl { tx_sender: permit };
