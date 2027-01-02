@@ -71,7 +71,7 @@ impl tower::Service<Uri> for Connector {
                 .ok_or(ProxyError::Cancelled("HTTP proxy listener"))?;
             let destination =
                 destination.ok_or(ProxyError::InvalidUrl(url.to_string()))?;
-            let (left, right) = duplex(1024 * 1024);
+            let (left, right) = duplex(256 * 1024);
 
             let sess = Session {
                 network: Network::Tcp,

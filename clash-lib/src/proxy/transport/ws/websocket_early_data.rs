@@ -11,9 +11,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures::{Future, ready};
 use http::{HeaderName, HeaderValue, Request, StatusCode};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_tungstenite::{
-    client_async_with_config, tungstenite::protocol::WebSocketConfig,
-};
+use tokio_tungstenite::client_async_with_config;
 
 use crate::{
     common::utils::LockResultExt,
@@ -23,7 +21,10 @@ use crate::{
     },
 };
 
-use super::websocket::{WebsocketConn, ws_io_error};
+use super::{
+    websocket::{WebsocketConn, ws_io_error},
+    ws_config,
+};
 
 type HandshakeFuture =
     Pin<Box<dyn Future<Output = io::Result<AnyStream>> + Send + Sync>>;
@@ -99,7 +100,6 @@ impl Wake for Parked {
 struct IdleParts {
     stream: AnyStream,
     req: Request<()>,
-    ws_config: Option<WebSocketConfig>,
 }
 
 impl State {
@@ -153,35 +153,23 @@ impl WebsocketEarlyDataConn {
     pub fn new(
         stream: AnyStream,
         req: Request<()>,
-        ws_config: Option<WebSocketConfig>,
         early_data_header_name: String,
         early_data_len: usize,
     ) -> Self {
         Self {
-            state: State::Idle(Box::new(IdleParts {
-                stream,
-                req,
-                ws_config,
-            })),
+            state: State::Idle(Box::new(IdleParts { stream, req })),
             parked: Arc::default(),
             early_data_header_name,
             early_data_len,
         }
     }
 
-    fn proxy_stream(
-        stream: AnyStream,
-        req: Request<()>,
-        config: Option<WebSocketConfig>,
-    ) -> HandshakeFuture {
-        async fn run(
-            stream: AnyStream,
-            req: Request<()>,
-            config: Option<WebSocketConfig>,
-        ) -> io::Result<AnyStream> {
-            let (stream, resp) = client_async_with_config(req, stream, config)
-                .await
-                .map_err(ws_io_error)?;
+    fn proxy_stream(stream: AnyStream, req: Request<()>) -> HandshakeFuture {
+        async fn run(stream: AnyStream, req: Request<()>) -> io::Result<AnyStream> {
+            let (stream, resp) =
+                client_async_with_config(req, stream, Some(ws_config()))
+                    .await
+                    .map_err(ws_io_error)?;
             if resp.status() != StatusCode::SWITCHING_PROTOCOLS {
                 return Err(http_status_error(
                     "websocket early data handshake failed",
@@ -192,7 +180,7 @@ impl WebsocketEarlyDataConn {
             Ok(rv)
         }
 
-        Box::pin(handshake_deadline(run(stream, req, config)))
+        Box::pin(handshake_deadline(run(stream, req)))
     }
 
     /// `Idle` → `Connecting`: put the first `early_data_len` bytes of `buf`
@@ -203,11 +191,7 @@ impl WebsocketEarlyDataConn {
         else {
             unreachable!("start_handshake called outside Idle");
         };
-        let IdleParts {
-            stream,
-            mut req,
-            ws_config,
-        } = *idle;
+        let IdleParts { stream, mut req } = *idle;
 
         let sent = cmp::min(self.early_data_len, buf.len());
         // With early data disabled, leave the request alone: an empty header
@@ -221,7 +205,7 @@ impl WebsocketEarlyDataConn {
             req.headers_mut().insert(name, value);
         }
 
-        self.state = State::Connecting(Self::proxy_stream(stream, req, ws_config));
+        self.state = State::Connecting(Self::proxy_stream(stream, req));
         Ok(sent)
     }
 
@@ -415,7 +399,6 @@ mod tests {
         let c = WebsocketEarlyDataConn::new(
             Box::new(client),
             client_req(),
-            None,
             HDR.to_owned(),
             early_len,
         );
@@ -680,13 +663,8 @@ mod tests {
         let (client, server) = tokio::io::duplex(64 * 1024);
         let mut req = client_req();
         req.headers_mut().remove(HDR);
-        let mut c = WebsocketEarlyDataConn::new(
-            Box::new(client),
-            req,
-            None,
-            HDR.to_owned(),
-            0,
-        );
+        let mut c =
+            WebsocketEarlyDataConn::new(Box::new(client), req, HDR.to_owned(), 0);
         let srv = tokio::spawn(async move {
             let mut ws = tokio_tungstenite::accept_async(server).await.unwrap();
             ws.next().await.unwrap().unwrap().into_data().to_vec()

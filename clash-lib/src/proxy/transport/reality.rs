@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use rustls::{
-    ClientConfig, DigitallySignedStruct, SignatureScheme,
+    ClientConfig, DigitallySignedStruct, NamedGroup, SignatureScheme,
     client::{
-        RealityConfig, WebPkiServerVerifier,
+        ClientSessionStore, RealityConfig, Resumption, Tls12ClientSessionValue,
+        Tls13ClientSessionValue, WebPkiServerVerifier,
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
     pki_types::{CertificateDer, ServerName, UnixTime},
@@ -88,6 +89,41 @@ impl ServerCertVerifier for RejectNonRealityCert {
 /// value as mihomo.
 const CLIENT_VERSION: [u8; 3] = [1, 8, 2];
 
+/// The config lives for one connection, so stored tickets are never used.
+#[derive(Debug)]
+struct NoSessionStore;
+
+impl ClientSessionStore for NoSessionStore {
+    fn set_kx_hint(&self, _: ServerName<'static>, _: NamedGroup) {}
+
+    fn kx_hint(&self, _: &ServerName<'_>) -> Option<NamedGroup> {
+        None
+    }
+
+    fn set_tls12_session(&self, _: ServerName<'static>, _: Tls12ClientSessionValue) {
+    }
+
+    fn tls12_session(&self, _: &ServerName<'_>) -> Option<Tls12ClientSessionValue> {
+        None
+    }
+
+    fn remove_tls12_session(&self, _: &ServerName<'static>) {}
+
+    fn insert_tls13_ticket(
+        &self,
+        _: ServerName<'static>,
+        _: Tls13ClientSessionValue,
+    ) {
+    }
+
+    fn take_tls13_ticket(
+        &self,
+        _: &ServerName<'static>,
+    ) -> Option<Tls13ClientSessionValue> {
+        None
+    }
+}
+
 #[derive(Clone)]
 pub struct Client(Arc<ClientInner>);
 
@@ -130,6 +166,9 @@ impl Client {
         if let Some(fingerprint) = self.client_fingerprint {
             fingerprint.apply(&mut config);
         }
+        // `Resumption::disabled()` would drop an extension from the
+        // ClientHello.
+        config.resumption = Resumption::store(Arc::new(NoSessionStore));
         Ok(config)
     }
 
