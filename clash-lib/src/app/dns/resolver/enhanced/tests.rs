@@ -1820,7 +1820,7 @@ async fn missing_names_are_cached_as_long_as_the_soa_says() -> anyhow::Result<()
 
     let root = rr::Name::root();
     let soa =
-        rr::RData::SOA(rr::rdata::SOA::new(root.clone(), root, 1, 60, 60, 60, 60));
+        rr::RData::SOA(rr::rdata::SOA::new(root.clone(), root, 1, 60, 60, 60, 30));
     for rcode in [NXDomain, NoError] {
         for (authority, calls) in [(Some(soa.clone()), 1), (None, 2)] {
             let upstream = Arc::new(FakeUpstream {
