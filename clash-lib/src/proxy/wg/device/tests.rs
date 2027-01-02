@@ -372,12 +372,16 @@ enum DnsReply {
 }
 
 /// Answers an A query with 10.0.0.1, `fail.*` with no records, and never
-/// answers `slow.*`. `spoof.*` first gets a reply with another ID pointing
-/// at 10.0.0.9.
+/// answers `slow.*`, nor the AAAA query for `v4.*`. `alias.*` is a CNAME of
+/// `echo.test`, without its address. `spoof.*` first gets a reply with another
+/// ID pointing at 10.0.0.9.
 fn dns_reply(data: &[u8]) -> DnsReply {
     use hickory_proto::{
         op::{Message, MessageType},
-        rr::{RData, Record, RecordType, rdata::A},
+        rr::{
+            Name, RData, Record, RecordType,
+            rdata::{A, CNAME},
+        },
     };
     let Ok(mut msg) = Message::from_vec(data) else {
         return DnsReply::NotDns;
@@ -389,11 +393,22 @@ fn dns_reply(data: &[u8]) -> DnsReply {
         return DnsReply::NotDns;
     }
     let name = q.name().to_ascii();
-    if name.starts_with("slow.") {
+    if name.starts_with("slow.")
+        || name.starts_with("v4.") && q.query_type() == RecordType::AAAA
+    {
         return DnsReply::Silent;
     }
     msg.metadata.message_type = MessageType::Response;
-    if q.query_type() == RecordType::A && !name.starts_with("fail.") {
+    if name.starts_with("alias.") {
+        let Ok(target) = Name::from_ascii("echo.test.") else {
+            return DnsReply::NotDns;
+        };
+        msg.add_answer(Record::from_rdata(
+            q.name().clone(),
+            60,
+            RData::CNAME(CNAME(target)),
+        ));
+    } else if q.query_type() == RecordType::A && !name.starts_with("fail.") {
         msg.add_answer(Record::from_rdata(
             q.name().clone(),
             60,
@@ -818,5 +833,54 @@ async fn a_burst_of_small_udp_packets_is_not_dropped() -> anyhow::Result<()> {
     let replies = tokio::time::timeout(Duration::from_secs(5), replies).await?;
     assert_eq!(replies.len(), COUNT);
     poller.abort();
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn lookups_follow_aliases_and_do_not_wait_for_ipv6() -> anyhow::Result<()> {
+    let addr_v6 = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 2);
+    let server = "10.0.0.1:53".parse()?;
+    let (manager, poller, peer) = tunnel(Some(addr_v6), vec![]).await;
+    for host in ["alias.test", "v4.test"] {
+        let start = tokio::time::Instant::now();
+        let ip = manager.look_up_dns(host, server).await;
+        assert_eq!(ip, Some("10.0.0.1".parse()?));
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+    poller.abort();
+    peer.abort();
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_query_is_repeated_and_its_answer_is_kept() -> anyhow::Result<()> {
+    let (to_peer, mut from_device) = tokio::sync::mpsc::channel(1024);
+    let (to_device, from_peer) = tokio::sync::mpsc::channel(1024);
+    let (notifier, notified) = tokio::sync::mpsc::channel(1);
+    let device = VirtualIpDevice::new(to_peer, from_peer, notifier, 1420);
+    let ip = Ipv4Addr::new(10, 0, 0, 2);
+    let manager = Arc::new(DeviceManager::new(ip, None, vec![]));
+    let poller = tokio::spawn({
+        let manager = manager.clone();
+        async move { manager.poll_sockets(device, notified).await }
+    });
+    let peer = tokio::spawn(async move {
+        from_device.recv().await;
+        echo_peer(from_device, to_device).await
+    });
+    let server = "10.0.0.1:53".parse()?;
+    let found = Some("10.0.0.1".parse()?);
+    let start = tokio::time::Instant::now();
+    assert_eq!(manager.look_up_dns("echo.test", server).await, found);
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    // No query, and so no answer, can pass any more.
+    poller.abort();
+    peer.abort();
+    let again = manager.look_up_dns("echo.test", server);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), again).await?,
+        found
+    );
     Ok(())
 }
