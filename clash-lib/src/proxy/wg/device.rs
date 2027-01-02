@@ -137,6 +137,9 @@ pub(super) const WG_TCP_BUFFER_SIZE: usize = 64 * 1024;
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
 pub(super) const WG_TCP_BUFFER_SIZE: usize = 256 * 1024;
 
+/// Messages queued per direction. Each holds up to a whole relay buffer.
+const WG_TCP_QUEUE_SIZE: usize = 8;
+
 impl DeviceManager {
     pub fn new(
         addr: Ipv4Addr,
@@ -165,8 +168,8 @@ impl DeviceManager {
 
     pub async fn new_tcp_socket(&self, remote: SocketAddr) -> SocketPair {
         let socket = Self::new_client_socket();
-        let read_pair = tokio::sync::mpsc::channel(1024);
-        let write_pair = tokio::sync::mpsc::channel(1024);
+        let read_pair = tokio::sync::mpsc::channel(WG_TCP_QUEUE_SIZE);
+        let write_pair = tokio::sync::mpsc::channel(WG_TCP_QUEUE_SIZE);
 
         // Refused once the tunnel is closed: the pair is then closed too.
         let _ = self

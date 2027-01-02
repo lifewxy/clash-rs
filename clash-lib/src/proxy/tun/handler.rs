@@ -416,7 +416,7 @@ mod tests {
             release: CancellationToken::new(),
         });
         let generation = dispatch_generation(upstream.clone()).await?;
-        let (input, incoming) = mpsc::unbounded_channel();
+        let (input, incoming) = mpsc::channel(MAX_IN_FLIGHT + 2);
         let (out, mut replies) = mpsc::channel(MAX_IN_FLIGHT + 1);
         let mut observed = generation.state.dispatcher.observe_inbound();
         let udp = generation.clone().run_udp(UdpSocket::new(incoming, out));
@@ -435,7 +435,7 @@ mod tests {
                     .udp(src_port, port)
                     .write(&mut packet, &wire)?;
                 input
-                    .send(Packet::new(packet))
+                    .try_send(Packet::new(packet))
                     .map_err(|_| anyhow::anyhow!("UDP closed"))?;
                 Ok(())
             };
@@ -527,7 +527,7 @@ mod tests {
         assert!(Arc::ptr_eq(resolver, &runtime.dns_resolver));
         let (stack, _tcp, udp) = NetStack::new();
         let (mut input, mut output) = stack.split();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(1);
         let (out, mut sent) = mpsc::channel(1);
         let (mut read, mut write) = UdpSocket::new(rx, out).split();
         let mut query = Message::query();
@@ -548,7 +548,7 @@ mod tests {
                 reply = output.next() => Ok::<_, anyhow::Error>(reply.context("stack closed")??),
             }
         }).await??;
-        tx.send(reply)
+        tx.try_send(reply)
             .map_err(|_| anyhow::anyhow!("client closed"))?;
         let reply = read.recv().await.context("missing reply")?;
         assert_eq!((reply.local_addr, reply.remote_addr), (dst, src));

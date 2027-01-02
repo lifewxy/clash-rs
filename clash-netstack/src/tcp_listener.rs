@@ -173,7 +173,7 @@ impl TcpListener {
         let task_handle = tokio::spawn(async move {
             let rv = tokio::select! {
                 biased;
-                rv = Self::poll_packets(inbound, device.create_injector(), new_socket_tx, kick.clone(), socket_stream_emitter, buffer_size) => rv,
+                rv = Self::poll_packets(inbound, device.create_injector(), device.create_icmp_injector(), new_socket_tx, kick.clone(), socket_stream_emitter, buffer_size) => rv,
                 rv = Self::poll_sockets(&mut iface, &mut device, new_socket_rx, &kick, buffer_size) => rv,
             };
             if let Err(e) = rv {
@@ -190,6 +190,7 @@ impl TcpListener {
     async fn poll_packets(
         mut inbound: mpsc::UnboundedReceiver<Packet>,
         device_injector: mpsc::UnboundedSender<Packet>,
+        icmp_injector: mpsc::Sender<Packet>,
         new_socket_tx: mpsc::UnboundedSender<NewSocket>,
         kick: Arc<StackKick>,
         tcp_stream_emitter: mpsc::UnboundedSender<TcpStream>,
@@ -224,9 +225,9 @@ impl TcpListener {
                 // Specially handle icmp packet by TCP interface.
                 if matches!(packet.protocol(), IpProtocol::Icmp | IpProtocol::Icmpv6)
                 {
-                    match device_injector.send(frame) {
+                    match icmp_injector.try_send(frame) {
                         Ok(_) => injected = true,
-                        Err(err) => warn!("Failed to send packet to device: {err}"),
+                        Err(err) => trace!("dropping ICMP packet: {err}"),
                     }
                     continue;
                 }
